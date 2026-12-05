@@ -2,6 +2,7 @@
 
 import argparse
 import base64
+import json
 import os
 from datetime import date, timedelta
 from getpass import getpass
@@ -17,13 +18,8 @@ DEMO_USERS = {
     "showcase-freelancer": ("시연 프리랜서", "showcase-freelancer@workblue.example", "FREELANCER"),
 }
 
-PROJECTS = (
-    ("recruiting", "캠퍼스 행사 소개 페이지", "디자인", 900000),
-    ("terms", "공유 공간 예약 서비스", "개발", 1800000),
-    ("progress", "동아리 운영 대시보드", "데이터", 1600000),
-    ("review", "소상공인 브랜드 가이드", "디자인", 1300000),
-    ("completed", "지역 행사 뉴스레터", "콘텐츠", 750000),
-)
+FIXTURE = Path(__file__).with_name("demo_data.json")
+BATCH_PROJECT = "showcase-v2-event"
 
 
 class DemoFiles(dict):
@@ -31,84 +27,94 @@ class DemoFiles(dict):
         self[ident] = content
 
 
-def make_demo(passwords):
+def text_attachment(name, body):
+    return dict(name=name, content=base64.b64encode(body.encode()).decode("ascii"))
+
+
+def make_demo(passwords=None):
+    fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))
     state = empty_workspace()
     files = DemoFiles()
     workspace = Workspace()
     for ident, (name, email, role) in DEMO_USERS.items():
-        state["users"][ident] = dict(id=ident, name=name, email=email, role=role, status="ACTIVE",
-                                    password=password_hash(passwords[role]), created=now())
+        state["users"][ident] = dict(id=ident, name=name, email=email, role=role, status="ACTIVE", created=now())
+        if passwords is not None:
+            state["users"][ident]["password"] = password_hash(passwords[role])
     client = state["users"]["showcase-client"]
     freelancer = state["users"]["showcase-freelancer"]
 
     def change(user, action, **data):
         return workspace.change(state, files, user, action, data)
 
-    change(freelancer, "profile", title="서비스 기획·디자인 프리랜서", specialties=["기획", "UI/UX", "데이터"],
-           experience="사용자 흐름 설계부터 결과물 검토까지 참여합니다. 발표를 위해 만든 가상 프로필입니다.", public=True)
-    portfolio_note = "검색 → 예약 확인 → 이용 기록의 화면 흐름\n".encode()
-    change(freelancer, "portfolio", title="[시연] 캠퍼스 예약 화면 설계",
-           description="검색, 예약 확인, 이용 기록의 화면 흐름을 정리한 예시입니다.", public=True,
-           files=[dict(name="시연-예약흐름.txt", content=base64.b64encode(portfolio_note).decode("ascii"))])
-    post = change(freelancer, "post", title="[시연] 협업을 시작하기 전 확인할 것",
-                  body="작업 범위, 결과물 형식, 검토 일정, 변경 요청 방법을 합의합니다.", public=True)
-    change(client, "report", type="post", target=post, reason="운영자 신고 접수 흐름을 보여 주기 위한 시연입니다.")
-    change(client, "post", title="[시연] 결과물 피드백 작성 예시",
-           body="어느 부분을 수정할지, 왜 필요한지, 완료 기준은 무엇인지 함께 적습니다.", public=True)
+    by_role = {"CLIENT": client, "FREELANCER": freelancer}
+    change(freelancer, "profile", title="교육 서비스 UX·콘텐츠 프리랜서", specialties=["기획", "UI/UX", "콘텐츠"],
+           experience="교육기관 예약과 행사 안내의 사용자 흐름을 설계하고, 결과물에 검수 기준을 함께 정리합니다.", public=True)
+    portfolio = fixture["portfolio"]
+    change(freelancer, "portfolio", title="[시연] " + portfolio["title"], description=portfolio["description"],
+           files=[text_attachment(portfolio["file"], portfolio["body"])], public=True)
+    for role, public, title, body in fixture["posts"]:
+        post = change(by_role[role], "post", title="[시연] " + title, body=body, public=public)
+        if title == "행사 페이지 제안서에서 꼭 확인한 두 항목":
+            change(freelancer, "report", type="post", target=post, reason="정원 및 신청 마감의 표기 확인을 요청하는 가상 신고입니다.")
 
     start = today()
-    due = (date.fromisoformat(start) + timedelta(days=28)).isoformat()
-    for key, title, category, budget in PROJECTS:
-        original = change(client, "project", title=f"[시연] {title}", categories=[category], skills=[category],
-                          description=f"{title}의 기획안을 작성하고 검토 가능한 초안을 공유합니다.",
-                          outcome="작업 범위, 주요 화면과 검토 기준을 담은 작업안", start=start, due=due, budget=budget)
-        project = "showcase-" + key
+    for spec in fixture["projects"]:
+        due = (date.fromisoformat(start) + timedelta(days=spec["days"])).isoformat()
+        original = change(client, "project", title="[시연] " + spec["title"], categories=spec["categories"],
+                          skills=spec["skills"], description=spec["brief"], outcome=spec["outcome"],
+                          start=start, due=due, budget=spec["budget"])
+        project = "showcase-v2-" + spec["key"]
         item = state["projects"].pop(original)
         item["id"] = project
         state["projects"][project] = item
-        if key == "recruiting":
-            change(freelancer, "proposal", project=project, content="행사 소개 화면의 정보 구조를 제안합니다.")
+        if spec["stage"] == "OPEN":
+            if spec.get("proposal"):
+                change(freelancer, "proposal", project=project, content=spec["proposal"])
             continue
 
         proposal = change(client, "proposal", project=project, freelancer=freelancer["id"],
-                          content="작업 범위와 검토 일정을 함께 구체화하고 싶습니다.")
+                          content=spec["proposal"])
         change(freelancer, "proposal-decision", id=proposal, decision="ACCEPT")
-        terms = dict(id=project, scope=f"{title} 구성과 시안 작성", outcome="검토용 자료 및 의견 반영본",
-                     criteria="합의한 범위와 요구사항을 충족하는 텍스트 산출물", start=start, due=due, budget=budget)
+        terms = dict(id=project, scope=spec["scope"], outcome=spec["outcome"],
+                     criteria=spec["criteria"], start=start, due=due, budget=spec["budget"])
         change(client, "terms", **terms)
-        if key == "terms":
-            change(freelancer, "terms", baseVersion=1, reason="예약 내역 화면을 작업 범위에 추가",
-                   **{**terms, "scope": "예약 화면과 예약 내역 화면의 흐름 설계"})
+        if spec["stage"] == "NEGOTIATING":
+            change(freelancer, "terms", baseVersion=1, reason=spec["changeReason"], **{**terms, "scope": spec["scopeChange"]})
             change(client, "terms-decision", id=project, version=2, decision="CONSENT")
             continue
 
         for user in (client, freelancer):
             change(user, "terms-decision", id=project, version=1, decision="CONSENT")
-        change(freelancer, "progress", id=project, kind="진행 공유",
-               body="요구사항을 정리하고 첫 작업안의 구성을 확정했습니다.")
-        if key == "progress":
-            continue
-
-        def submit(version, note):
-            content = base64.b64encode(f"{title}\n{note}\n".encode()).decode("ascii")
-            change(freelancer, "deliverable", id=project, baseVersion=version - 1, description=note,
-                   files=[dict(name=f"시연-결과물-v{version}.txt", content=content)])
-
-        submit(1, "초안의 작업 범위와 구성안을 제출합니다.")
-        if key == "completed":
-            change(client, "review", id=project, version=1, decision="REVISE",
-                   items="발행 일정과 검토 담당을 추가해 주세요.", reason="의뢰자가 운영 일정을 확인할 수 있어야 합니다.")
-            submit(2, "피드백을 반영해 발행 일정과 검토 담당을 추가했습니다.")
-            change(client, "review", id=project, version=2, decision="APPROVE", confirm=True)
+        for role, kind, body in spec.get("progress", []):
+            change(by_role[role], "progress", id=project, kind=kind, body=body)
+        deliveries = spec.get("deliveries", [])
+        for index, delivery in enumerate(deliveries):
+            change(freelancer, "deliverable", id=project, baseVersion=index, description=delivery["summary"],
+                   files=[text_attachment(delivery["name"], delivery["body"])])
+            if index == 0 and spec.get("feedback"):
+                change(client, "review", id=project, version=1, decision="REVISE", **spec["feedback"])
+        if spec["stage"] == "COMPLETED":
+            change(client, "review", id=project, version=len(deliveries), decision="APPROVE", confirm=True)
+        if item["status"] != spec["stage"]:
+            raise ValueError(f"Unexpected fixture status for {project}: {item['status']}")
+    if passwords is None:
+        del state["users"], state["profiles"]
     return {key: values for key, values in state.items() if values}, files
 
 
 def apply_sqlite(path, seed, files):
     with Repository(path).transaction() as (state, attachments):
-        if DEMO_USERS.keys() <= state["users"].keys():
+        if BATCH_PROJECT in state["projects"]:
             return "already_seeded"
+        if "users" not in seed:
+            for ident, (_, _, role) in DEMO_USERS.items():
+                user = state["users"].get(ident, {})
+                if user.get("role") != role or user.get("status") != "ACTIVE":
+                    raise ValueError("Reusing demo accounts requires two active accounts with the expected roles.")
+            if "showcase-freelancer" not in state["profiles"]:
+                raise ValueError("Reusing demo accounts requires the freelancer profile.")
         emails = {user.get("email") for user in state["users"].values()}
-        if emails.intersection(user["email"] for user in seed["users"].values()):
+        if emails.intersection(user["email"] for user in seed.get("users", {}).values()):
             raise ValueError("A presentation email address is already registered.")
         for key, entries in seed.items():
             if entries.keys() & state[key].keys():
@@ -147,6 +153,13 @@ WITH demo AS (
     )::text
     FROM demo
     WHERE w.id = 1
+      AND (
+          demo.state -> 'users' IS NOT NULL OR (
+              w.state::jsonb #> '{{users,showcase-client}}' @> '{{"role":"CLIENT","status":"ACTIVE"}}'::jsonb
+              AND w.state::jsonb #> '{{users,showcase-freelancer}}' @> '{{"role":"FREELANCER","status":"ACTIVE"}}'::jsonb
+              AND (w.state::jsonb -> 'profiles') ? 'showcase-freelancer'
+          )
+      )
       AND NOT EXISTS (
           SELECT 1 FROM json_each(demo.state) AS bucket
           CROSS JOIN LATERAL json_each(bucket.value) AS entry
@@ -168,7 +181,7 @@ SELECT CASE
     WHEN EXISTS (SELECT 1 FROM applied) THEN 'seeded'
     WHEN EXISTS (
         SELECT 1 FROM public.workspace WHERE id = 1
-        AND (state::jsonb -> 'users') ?& ARRAY['showcase-client', 'showcase-freelancer']
+        AND (state::jsonb -> 'projects') ? '{BATCH_PROJECT}'
     ) THEN 'already_seeded'
     ELSE 'conflict_or_missing_workspace'
 END AS result, (SELECT count(*) FROM saved) AS attachments;
@@ -181,17 +194,20 @@ def main():
     targets.add_argument("--db", type=Path, default=Path("var/workblue.sqlite3"), help="SQLite database path.")
     targets.add_argument("--postgres", action="store_true", help="Use DATABASE_URL and an initialized workspace.")
     targets.add_argument("--postgres-sql", type=Path, help="Write an equivalent SQL statement for the Neon SQL editor.")
+    parser.add_argument("--reuse-accounts", action="store_true", help="Keep existing active demo accounts and append the new scenarios.")
     args = parser.parse_args()
     dsn = os.environ.get("DATABASE_URL")
     if args.postgres and not dsn:
         parser.error("Set DATABASE_URL before using --postgres.")
 
-    passwords = {}
-    for role in ("CLIENT", "FREELANCER"):
-        value = os.environ.get(f"WORKBLUE_DEMO_{role}_PASSWORD") or getpass(f"{role} demo password: ")
-        if value != value.strip() or not 12 <= len(value) <= 64:
-            parser.error("Each demo password must have 12–64 characters without leading or trailing whitespace.")
-        passwords[role] = value
+    passwords = None
+    if not args.reuse_accounts:
+        passwords = {}
+        for role in ("CLIENT", "FREELANCER"):
+            value = os.environ.get(f"WORKBLUE_DEMO_{role}_PASSWORD") or getpass(f"{role} demo password: ")
+            if value != value.strip() or not 12 <= len(value) <= 64:
+                parser.error("Each demo password must have 12–64 characters without leading or trailing whitespace.")
+            passwords[role] = value
 
     seed, files = make_demo(passwords)
     if args.postgres_sql:

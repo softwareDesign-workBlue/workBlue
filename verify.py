@@ -140,7 +140,7 @@ class Verification(unittest.TestCase):
         self.guest.post("login", expect=401, email="admin@workblue.local", password="Workblue123!")
         self.guest.post("login", email=email, password=first)
         self.assertEqual(self.guest.get("bootstrap")["user"]["role"], "ADMIN")
-        self.assertEqual(self.guest.get("bootstrap")["projects"], [])
+        self.assertNotIn("projects", self.guest.get("bootstrap"))
         self.server.repository = PostgresRepository(dsn, lambda state: configure_admin(state, email, second))
         self.assertIsNone(self.guest.get("bootstrap")["user"])
         self.guest.post("login", expect=401, email=email, password=first)
@@ -158,7 +158,7 @@ class Verification(unittest.TestCase):
         for asset in ("app.js", "styles.css", "ui.js", "views.js", "workspace.js", "forms.js", "favicon.svg",
                       "accounts.js", "matching.js", "collaboration.js", "deliverables.js"):
             self.assertTrue(self.guest.request("/"+asset))
-        self.assertEqual(len(self.guest.get("bootstrap")["projects"]), 6)
+        self.assertEqual(len(self.client.get("bootstrap")["projects"]), 6)
         p = self.client.post("project", title="현장 테스트", categories=["개발","기획"], skills=["React"],
                              description="설계와 구현", outcome="작업 결과", start=today(), due=today(), budget=15000)["id"]
         self.guest.post("proposal", expect=401, project=p, content="참여")
@@ -191,7 +191,7 @@ class Verification(unittest.TestCase):
         self.assertEqual(self.detail(p)["status"], "IN_PROGRESS")
         self.assertEqual(other.get("proposal/"+second)["status"], "CLOSED")
         self.assertFalse(other.get("project/"+p)["private"])
-        self.guest.get("project/"+p, expect=404)
+        self.guest.get("project/"+p, expect=401)
         self.client.post("account-close", expect=409, decision="DEACTIVATE", password="Workblue123!", confirm=True)
         self.freelancer.post("progress", id=p, kind="진행 공유", body="구현 완료")
         self.terms(self.freelancer,p,2,"기준 변경","합의 변경 범위")
@@ -210,7 +210,7 @@ class Verification(unittest.TestCase):
         self.assertEqual(len(self.detail(p)["deliveries"]),1)
         attachment = self.detail(p)["deliveries"][0]["files"][0]["id"]
         self.assertEqual(self.client.get("file/"+attachment),blob)
-        self.guest.get("file/"+attachment,expect=404)
+        self.guest.get("file/"+attachment,expect=401)
         admin = Browser(self.server).role("admin")
         admin.get("file/"+attachment,expect=404)
         admin.post("review",expect=403,id=p,version=1,decision="APPROVE",confirm=True)
@@ -302,12 +302,18 @@ class Verification(unittest.TestCase):
         ident = member.get("bootstrap")["user"]["id"]
         details = dict(title="UI 디자이너",specialties=["디자인"],experience="UI 설계")
         member.post("profile",**details)
-        self.assertNotIn(ident,[item["id"] for item in self.guest.get("bootstrap")["profiles"]])
+        self.assertNotIn(ident,[item["id"] for item in self.client.get("bootstrap")["profiles"]])
         member.post("portfolio",title="공개 사례",description="작업 상세",public=True,url="https://example.com/")
         member.post("portfolio",title="비공개 사례",description="작업 상세",public=False,url="https://example.com/")
         member.post("profile",public=True,**details)
-        profile = next(p for p in self.guest.get("bootstrap")["profiles"] if p["id"]==ident)
+        profile = next(p for p in self.client.get("bootstrap")["profiles"] if p["id"]==ident)
         self.assertEqual([item["title"] for item in profile["portfolios"]],["공개 사례"])
+        member.post("portfolio",title="첨부 사례",description="회원만 열람할 파일",public=True,
+                    files=[dict(name="portfolio.txt",content="dGVzdA==")])
+        profile = next(p for p in self.client.get("bootstrap")["profiles"] if p["id"]==ident)
+        attachment = next(item["files"][0]["id"] for item in profile["portfolios"] if item["files"])
+        self.guest.get("file/"+attachment,expect=401)
+        self.assertEqual(self.client.get("file/"+attachment), b"test")
         post = member.post("post",title="개인 기록",body="비공개 기록")["id"]
         admin = Browser(self.server).role("admin")
         self.assertNotIn(post,[item["id"] for item in admin.get("admin")["posts"]])
@@ -321,6 +327,19 @@ class Verification(unittest.TestCase):
         self.guest.post("post",expect=401,title="작성 불가",body="로그인 필요",public=True)
         member.post("post",id=post,delete=True,confirm=True)
         self.guest.get("post/"+post,expect=404)
+
+    def test_guest_bootstrap_only_contains_public_community(self):
+        public = self.freelancer.post("post",title="공개 글",body="게스트 열람 가능",public=True)["id"]
+        private = self.freelancer.post("post",title="비공개 글",body="작성자 전용")["id"]
+        data = self.guest.get("bootstrap")
+        self.assertEqual(set(data), {"user", "posts", "serverTime", "demoLogin", "uploadLimit"})
+        self.assertIsNone(data["user"])
+        self.assertIn(public, {post["id"] for post in data["posts"]})
+        self.assertNotIn(private, {post["id"] for post in data["posts"]})
+        self.assertEqual(self.guest.get("post/"+public)["body"], "게스트 열람 가능")
+        self.guest.get("post/"+private,expect=404)
+        self.guest.get("project/demo-1",expect=401)
+        self.guest.get("admin",expect=401)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
