@@ -1,6 +1,8 @@
+var/
 __pycache__/
-*.py[cod]
-.venv/
+*.pyc
 .env
 .env.*
-var/
+.venv/
+.pg-verify/
+_transfer/
