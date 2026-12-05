@@ -136,6 +136,8 @@ class Handler(BaseHTTPRequestHandler):
                 result["uploadLimit"] = (self.server.max_body * 3 // (4 * 1024 * 1024) - 1) * 1024 * 1024
             elif path.startswith("project/"):
                 result = workspace.detail(state, user, path.split("/", 1)[1])
+            elif path.startswith("post/"):
+                result = workspace.post_detail(state, user, path.split("/", 1)[1])
             elif path.startswith("proposal/"):
                 item = workspace.matching.see(state, user, path.split("/", 1)[1])
                 result = {**item, "projectTitle": state["projects"][item["project"]]["title"],

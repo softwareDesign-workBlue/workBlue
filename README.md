@@ -18,3 +18,11 @@
 ## 실행
 
 A~D 변경 사항을 모두 합친 뒤 Python 3.10 이상에서 `python server.py`를 실행합니다. [http://127.0.0.1:18437](http://127.0.0.1:18437/)을 열고, 필요하면 `python verify.py`로 검증합니다. 로컬 실행은 SQLite를 사용합니다.
+
+## 발표 시연 데이터
+
+`python seed_demo.py`를 실행하고 의뢰자와 프리랜서의 시연용 비밀번호를 입력합니다. 스크립트는 SQLite에 `showcase-client@workblue.example`과 `showcase-freelancer@workblue.example` 계정을 추가합니다. 기존 기록은 보존되며, 같은 DB에 스크립트를 다시 실행하면 시연 데이터를 중복으로 추가하지 않습니다.
+
+프로젝트 탐색과 커뮤니티에서 `[시연]` 항목을 찾을 수 있습니다. 공개 게시물의 목록과 상세는 로그인 없이 볼 수 있습니다. 시연 계정으로 로그인하면 **내 프로젝트**에서 모집, 조건 조율, 진행, 검토, 완료를 확인할 수 있습니다. 검토 프로젝트에는 내려받을 수 있는 결과물, 완료 프로젝트에는 수정 요청과 재제출 기록이 있습니다. 대기 중인 제안과 조건에는 서비스의 72시간 기한이 적용됩니다.
+
+PostgreSQL에 적용하려면 `DATABASE_URL`을 설정하고 `python seed_demo.py --postgres`를 실행합니다. Neon SQL Editor를 이용할 경우 `python seed_demo.py --postgres-sql demo-seed.sql`로 생성한 SQL을 실행합니다. 생성된 SQL에는 시연 계정의 비밀번호 해시가 포함되므로 저장소에 커밋하지 않습니다.
