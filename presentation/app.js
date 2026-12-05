@@ -64,9 +64,12 @@ async function render(focus = true) {
       context.project = detail.project;
       body = projectView(data,detail,tab);
     } else if (page === "community") {
-      const post = data.posts.find(item=>item.id===section);
-      context.post = post;
-      body = !section || section === "mine" ? community(data,section) : post ? postView(data,post) : empty("게시물을 찾을 수 없습니다.","",navButton("커뮤니티","community","outline"));
+      if (!section) body = community(data);
+      else if (section === "mine") body = data.user ? community(data,section) : guarded("로그인이 필요한 화면입니다.");
+      else {
+        context.post = await api("post/"+encodeURIComponent(section));
+        body = postView(data,context.post);
+      }
     } else if (!data.user) body = guarded("로그인이 필요한 화면입니다.");
     else if (page === "alerts") body = alerts(data);
     else if (page === "settings") body = settings(data);

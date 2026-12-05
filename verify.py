@@ -282,6 +282,7 @@ class Verification(unittest.TestCase):
         self.assertEqual(admin.get("file/"+file["id"]),b"test")
         self.client.get("file/"+file["id"],expect=404)
         admin.post("moderate",id=post,decision="HIDE",reason="노출 잠정 중지")
+        self.guest.get("post/"+post,expect=404)
         admin.post("moderate",id=report,decision="RESOLVED",reason="운영 숨김 처리")
         self.assertEqual(self.client.get("bootstrap")["reports"][0]["status"],"RESOLVED")
         self.assertNotIn(post,[x["id"] for x in self.guest.get("bootstrap")["posts"]])
@@ -312,6 +313,14 @@ class Verification(unittest.TestCase):
         self.assertNotIn(post,[item["id"] for item in admin.get("admin")["posts"]])
         self.assertNotIn(post,[item["id"] for item in self.guest.get("bootstrap")["posts"]])
         self.assertIn(post,[item["id"] for item in member.get("bootstrap")["posts"]])
+        self.guest.get("post/"+post,expect=404)
+        self.assertEqual(member.get("post/"+post)["body"], "비공개 기록")
+        member.post("post",id=post,title="공개 기록",body="공개 게시물 본문",public=True)
+        self.assertIn(post,[item["id"] for item in self.guest.get("bootstrap")["posts"]])
+        self.assertEqual(self.guest.get("post/"+post)["body"], "공개 게시물 본문")
+        self.guest.post("post",expect=401,title="작성 불가",body="로그인 필요",public=True)
+        member.post("post",id=post,delete=True,confirm=True)
+        self.guest.get("post/"+post,expect=404)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

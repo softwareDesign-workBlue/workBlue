@@ -89,6 +89,12 @@ class Workspace:
         return dict(project=result, private=True, partner=selected["freelancer"] if selected else project.get("freelancer"),
                     names={person: state["users"][person]["name"] for person in people})
 
+    def post_detail(self, state, user, ident):
+        post = state["posts"].get(ident)
+        viewer = user["id"] if user else None
+        require(post and post_visible(state, post, viewer), "게시물을 찾을 수 없습니다.", 404)
+        return {**post, "name": state["users"][post["owner"]]["name"]}
+
     def admin(self, state, user):
         viewer = Access.check(user, ("ADMIN",))
         reported_posts = {r["target"] for r in state["reports"].values() if r["type"] == "post"}
