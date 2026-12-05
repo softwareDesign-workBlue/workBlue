@@ -37,7 +37,11 @@ class Workspace:
 
     def bootstrap(self, state, user):
         viewer = user["id"] if user else None
-        projects, mine, profiles, posts, proposals, names = [], [], [], [], [], {}
+        posts = [{**item, "name": state["users"][item["owner"]]["name"]}
+                 for item in state["posts"].values() if post_visible(state, item, viewer)]
+        if not user:
+            return dict(user=None, posts=posts, serverTime=now())
+        projects, mine, profiles, proposals, names = [], [], [], [], {}
         for project in state["projects"].values():
             summary = {key: value for key, value in project.items() if key in PUBLIC_PROJECT}
             if project["status"] == "OPEN" and state["users"][project["owner"]]["status"] == "ACTIVE":
@@ -59,9 +63,6 @@ class Workspace:
             portfolios = [p for p in state["portfolios"].values() if p["owner"] == item["id"]
                           and (p["public"] or viewer == item["id"])]
             profiles.append({**item, "name": state["users"][item["id"]]["name"], "portfolios": portfolios})
-        for item in state["posts"].values():
-            if post_visible(state, item, viewer):
-                posts.append({**item, "name": state["users"][item["owner"]]["name"]})
         return dict(user=me(user), projects=projects, mine=mine, profiles=profiles, posts=posts,
                     proposals=proposals, categories=CATEGORIES, ownerNames=names, serverTime=now(),
                     alerts=[a for a in state["notifications"].values() if a["recipient"] == viewer],
@@ -69,8 +70,8 @@ class Workspace:
                              for report in state["reports"].values() if report["reporter"] == viewer])
 
     def detail(self, state, user, ident):
+        viewer = Access.check(user, None)
         project = self.projects.get(state, ident)
-        viewer = user["id"] if user else None
         if not self.project_access(state, project, viewer):
             proposed = viewer and any(p["project"] == ident and viewer in (p["client"], p["freelancer"])
                                       for p in state["proposals"].values())
@@ -113,7 +114,7 @@ class Workspace:
                     audits=list(state["audits"].values()))
 
     def file(self, state, user, ident):
-        viewer = user["id"] if user else None
+        viewer = Access.check(user, None)
         for item in state["portfolios"].values():
             profile = state["profiles"].get(item["owner"])
             if profile and profile_visible(state, profile, viewer) and (item["public"] or item["owner"] == viewer):

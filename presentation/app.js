@@ -13,7 +13,6 @@ const toast = document.querySelector("#toast");
 const filters = {query:"",category:"전체",sort:"latest"};
 let personQuery = "";
 let store, modal, current, toastTimeout, renderId = 0;
-let authReturn = "";
 
 async function api(path, payload) {
   const response = await fetch("/api/"+path, payload === undefined ? {} : {
@@ -31,8 +30,9 @@ function flash(text) {
   toastTimeout = setTimeout(()=>toast.hidden=true,3800);
 }
 
-function getRoute() {
-  return (location.hash.replace(/^#\/?/,"") || "explore").split("/").filter(Boolean);
+function getRoute(user) {
+  const route = location.hash.replace(/^#\/?/,"").split("/").filter(Boolean);
+  return route.length ? route : [user ? "explore" : "community"];
 }
 
 async function navigate(route) {
@@ -41,19 +41,22 @@ async function navigate(route) {
   location.hash = next;
 }
 
-function guarded(titleText) {
-  return empty(titleText,"로그인하면 역할에 맞는 기능을 이용할 수 있습니다.",button("로그인","login"));
-}
-
 async function render(focus = true) {
   const version = ++renderId;
-  const route = getRoute();
-  const [page,section,tab] = route;
   let body;
-  const context = {route};
+  let route = ["community"];
+  const context = {};
   let data;
   try {
     data = await api("bootstrap");
+    if (version !== renderId) return;
+    route = getRoute(data.user);
+    if (!data.user && (route[0] !== "community" || route[1] === "mine")) {
+      route = ["community"];
+      history.replaceState(null,"","#/community");
+    }
+    const [page,section,tab] = route;
+    context.route = route;
     context.data = data;
     if (page === "explore") body = explore(data,filters);
     else if (page === "people") {
@@ -65,13 +68,12 @@ async function render(focus = true) {
       body = projectView(data,detail,tab);
     } else if (page === "community") {
       if (!section) body = community(data);
-      else if (section === "mine") body = data.user ? community(data,section) : guarded("로그인이 필요한 화면입니다.");
+      else if (section === "mine") body = community(data,section);
       else {
         context.post = await api("post/"+encodeURIComponent(section));
         body = postView(data,context.post);
       }
-    } else if (!data.user) body = guarded("로그인이 필요한 화면입니다.");
-    else if (page === "alerts") body = alerts(data);
+    } else if (page === "alerts") body = alerts(data);
     else if (page === "settings") body = settings(data);
     else if (page === "admin" && data.user.role === "ADMIN") {
       context.admin = await api("admin");
@@ -85,10 +87,10 @@ async function render(focus = true) {
       } else body = proposalList(data,section);
     } else body = empty("이 페이지에 접근할 수 없습니다.","",navButton("프로젝트 탐색","explore","outline"));
   } catch (error) {
-    body = empty("화면을 불러올 수 없습니다.",error.message,navButton("프로젝트 탐색","explore","outline"));
+    body = empty("화면을 불러올 수 없습니다.",error.message,navButton("커뮤니티","community","outline"));
   }
   if (version !== renderId) return;
-  data ||= {alerts:[],user:null,projects:[],profiles:[]};
+  data ||= {user:null,posts:[]};
   current = context;
   store = data;
   app.innerHTML = shell(data,route,body);
@@ -191,14 +193,9 @@ async function loginDemo(role) {
   }
 }
 
-async function afterLogin(fallback = getRoute().join("/")) {
-  const next = authReturn;
-  authReturn = "";
-  if (next === "create-project") {
-    await render(false);
-    if (store.user?.role === "CLIENT") await act("create-project");
-    else flash("프로젝트는 의뢰자 계정으로 등록할 수 있습니다.");
-  } else await navigate(next || fallback);
+async function afterLogin(fallback = "explore") {
+  const [page, section] = getRoute(null);
+  await navigate(page === "community" && section ? "community/"+section : fallback);
 }
 
 async function act(action) {
@@ -217,13 +214,7 @@ async function act(action) {
     document.querySelector("#project-search").focus();
     return;
   }
-  if (["login","signup","recover","demo","guest-project"].includes(action)) {
-    if (action === "guest-project") {
-      authReturn = "create-project";
-      openModal(auth("login",store.demoLogin));
-      return;
-    }
-    if (action === "login" && !authReturn && getRoute()[0] !== "explore") authReturn = getRoute().join("/");
+  if (["login","signup","recover","demo"].includes(action)) {
     if (action === "demo" && !store.demoLogin) return;
     openModal(auth(action,store.demoLogin));
     return;
@@ -232,7 +223,7 @@ async function act(action) {
   if (action === "logout") {
     await api("logout",{});
     flash("로그아웃했습니다.");
-    await navigate("explore");
+    await navigate("community");
     return;
   }
   if (action === "read-alerts") {
@@ -245,7 +236,7 @@ async function act(action) {
     if (post) openModal({title:post.title,html:`<p class="pre">${h(post.body)}</p>`});
     return;
   }
-  const profile = store.profiles.find(item=>item.id===store.user?.id);
+  const profile = store.profiles?.find(item=>item.id===store.user?.id);
   const userImpact = ["deactivate","delete-account"].includes(action) ? await api("account-impact") : null;
   openModal(formFor(action,{...current,profile,userImpact,portfolio:profile?.portfolios.find(item=>item.id===arg)}));
 }
